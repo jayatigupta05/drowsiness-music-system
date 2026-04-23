@@ -23,10 +23,10 @@ detector = vision.FaceLandmarker.create_from_options(options)
 # 4. Setup Webcam
 cap = cv2.VideoCapture(0)
 
-is_drowsy = False
+current_state = 0 # 0 = Awake, 1 = Drowsy, 2 = Asleep
 drowsy_start_time = None
 DROWSY_THRESHOLD = 2.0
-UPPER_THRESHOLD = 5.0
+UPPER_THRESHOLD = 10.0
 
 def update_music(drowsiness_level):
     if drowsiness_level == 0:
@@ -55,12 +55,14 @@ def calculate_ear(landmarks):
     v_dist1 = euclidean_distance(landmarks[160], landmarks[144])
     v_dist2 = euclidean_distance(landmarks[158], landmarks[153])
     
-    # Avoid division by zero
     if h_dist == 0:
         return 0.0
         
     ear = (v_dist1 + v_dist2) / (2.0 * h_dist)
     return ear
+
+print("Starting up... Playing chill music.")
+update_music(0) 
 
 # Main loop
 while cap.isOpened():
@@ -68,7 +70,7 @@ while cap.isOpened():
     if not success:
         break
 
-    # Convert the BGR image to RGB (MediaPipe requirement)
+    # Convert the BGR image to RGB
     image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
     
     # Create the modern MediaPipe Image object
@@ -79,41 +81,43 @@ while cap.isOpened():
     
 
     if detection_result.face_landmarks:
-        # Get the first face detected
         face_landmarks = detection_result.face_landmarks[0]
-        
-        # Calculate EAR
         ear = calculate_ear(face_landmarks)
-        
-        # Draw the EAR on screen so you can debug and calibrate your specific eyes!
         cv2.putText(image, f"EAR: {ear:.2f}", (30, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
         
-        # Logic Gate
-        # update_music(drowsiness_level=0)
         if ear < 0.22: 
             if drowsy_start_time is None:
                 drowsy_start_time = time.time()
             
-            if time.time() - drowsy_start_time > UPPER_THRESHOLD:
-                if not is_drowsy:
+            elapsed_time = time.time() - drowsy_start_time
+            
+            # Check the extreme threshold FIRST
+            if elapsed_time > UPPER_THRESHOLD:
+                if current_state != 2:
                     print("DRIVER ASLEEP! Playing Alarm...")
-                    cv2.putText(image, "ASLEEP!", (30, 100), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
-                    update_music(drowsiness_level=2)
-                    is_drowsy = True
-                
-            # Check if eyes have been closed long enough
-            elif time.time() - drowsy_start_time > DROWSY_THRESHOLD:
-                if not is_drowsy:
+                    update_music(2)
+                    current_state = 2 # Update state to extreme
+            
+            # Check the warning threshold SECOND
+            elif elapsed_time > DROWSY_THRESHOLD:
+                if current_state != 1:
                     print("DROWSINESS DETECTED! Changing music...")
-                    cv2.putText(image, "DROWSY!", (30, 100), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
-                    update_music(drowsiness_level=1)
-                    is_drowsy = True
+                    update_music(1)
+                    current_state = 1 # Update state to warning
+                    
         else:
-            if is_drowsy:
+            if current_state != 0:
                 print("Awake! Reverting music...")
-                update_music(drowsiness_level=0)
-                is_drowsy = False
+                # time.pause(5)
+                update_music(0)
+                time.pause(5)
+                current_state = 0 # Update state back to awake
             drowsy_start_time = None
+            
+        if current_state == 1:
+            cv2.putText(image, "DROWSY!", (30, 100), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 165, 255), 2) # Orange
+        elif current_state == 2:
+            cv2.putText(image, "ASLEEP!", (30, 100), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2) # Red
 
     cv2.imshow('Drowsiness Adaptive Music', image)
 
